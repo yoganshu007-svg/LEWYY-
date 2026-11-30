@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lewyy Expense Tracker</title>
+</head>
+<body>
+<script>
+/* Lewyy Expense Tracker: the whole app in one JavaScript file. */
+(async function () {
+  const loadScript = src => new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = res; el.onerror = () => rej(new Error('Failed to load ' + src));
+    document.head.appendChild(el);
+  });
+
+  /* ---------- Page shell ---------- */
+  document.title = 'Lewyy Expense Tracker';
+  document.documentElement.lang = 'en';
+  const meta = document.createElement('meta');
+  meta.name = 'viewport'; meta.content = 'width=device-width, initial-scale=1';
+  document.head.appendChild(meta);
+  const font = document.createElement('link');
+  font.rel = 'stylesheet';
+  font.href = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=DM+Sans:wght@400;500;600&display=swap';
+  document.head.appendChild(font);
+
+  /* ---------- Libraries (Tailwind + Chart.js via CDN) ---------- */
+  await loadScript('https://cdn.tailwindcss.com/3.4.17');
+  tailwind.config = { theme: { extend: {
+    colors: { ink: '#16211d', paper: '#eef1ec', pine: '#2f5d50', income: '#1f7a4d', expense: '#c2412d' },
+    fontFamily: { display: ['"Bricolage Grotesque"', 'system-ui', 'sans-serif'], sans: ['"DM Sans"', 'system-ui', 'sans-serif'] }
+  } } };
+  const css = document.createElement('style');
+  css.type = 'text/tailwindcss';
+  css.textContent = `
+  .field { @apply w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-ink transition focus:outline-none focus:ring-2 focus:ring-pine/40 focus:border-pine; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-pine/60 focus-visible:ring-offset-2 disabled:opacity-50; }
+  .btn-primary { @apply bg-pine text-white hover:bg-ink; }
+  .btn-ghost { @apply border border-stone-300 bg-white text-ink hover:bg-stone-100; }
+  .card { @apply rounded-2xl bg-white p-5 shadow-sm ring-1 ring-stone-200; }
+  .err { @apply mt-1 text-xs text-expense; }
+  .tabnum { font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+`;
+  document.head.appendChild(css);
+  try { await loadScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js'); }
+  catch (e) { console.warn(e.message); }
+  try { await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'); }
+  catch (e) { console.warn(e.message); }
+
+  /* ---------- Markup ---------- */
+  document.body.className = 'bg-paper font-sans text-ink antialiased';
+  document.body.innerHTML = `<section id="auth" class="hidden min-h-screen items-center justify-center px-4 py-10">
+  <div class="card w-full max-w-sm">
+    <h1 class="font-display text-2xl font-bold tracking-tight">Lewyy Expense Tracker</h1>
+    <p id="authTitle" class="mb-5 mt-1 text-sm text-stone-600">Sign in to see your transactions.</p>
+    <form id="authForm" novalidate class="space-y-4">
+      <div><label for="authEmail" class="mb-1 block text-sm font-medium">Email</label><input id="authEmail" type="email" autocomplete="email" class="field"></div>
+      <div><label for="authPassword" class="mb-1 block text-sm font-medium">Password</label><input id="authPassword" type="password" autocomplete="current-password" minlength="6" class="field"></div>
+      <button id="authSubmit" class="btn btn-primary w-full" type="submit">Sign in</button>
+    </form>
+    <p id="authMsg" class="hidden mt-3 text-sm"></p>
+    <button id="authSwitch" type="button" class="mt-4 text-sm font-medium text-pine hover:underline">New here? Create an account</button>
+  </div>
+</section>
+<div id="appRoot" class="hidden mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-10">
+
+  <header class="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="font-display text-3xl font-bold tracking-tight">Lewyy Expense Tracker</h1>
+      <p class="text-sm text-stone-600">Track what comes in and what goes out.</p>
+    </div>
+    <div class="flex gap-2">
+      <button id="profileBtn" class="btn btn-ghost" type="button">Profile</button>
+      <span id="userEmail" class="hidden self-center text-sm text-stone-600 sm:inline"></span>
+      <button id="exportBtn" class="btn btn-ghost" type="button">Export CSV</button>
+      <button id="clearBtn" class="btn btn-ghost text-expense" type="button">Clear all data</button>
+      <button id="signOutBtn" class="btn btn-ghost" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <section data-view="profile" class="hidden space-y-6" aria-label="Profile">
+    <div class="card flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
+      <div id="pAvatar" class="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-pine font-display text-2xl font-bold text-white" aria-hidden="true">?</div>
+      <div class="min-w-0">
+        <h2 id="pName" class="truncate font-display text-2xl font-bold">Your profile</h2>
+        <p id="pEmail" class="truncate text-sm text-stone-600"></p>
+        <p id="pSince" class="text-xs text-stone-500"></p>
+      </div>
+    </div>
+    <div id="pStats" class="grid gap-3 sm:grid-cols-3"></div>
+    <div class="grid gap-6 md:grid-cols-2">
+      <form id="pNameForm" class="card space-y-3" novalidate>
+        <h3 class="font-display text-lg font-semibold">Display name</h3>
+        <label for="pNameInput" class="sr-only">Display name</label>
+        <input id="pNameInput" class="field" maxlength="40" placeholder="What should we call you?" autocomplete="name">
+        <button class="btn btn-primary" type="submit">Save name</button>
+      </form>
+      <form id="pPassForm" class="card space-y-3" novalidate>
+        <h3 class="font-display text-lg font-semibold">Change password</h3>
+        <input id="pPass1" type="password" class="field" autocomplete="new-password" placeholder="New password" aria-label="New password">
+        <input id="pPass2" type="password" class="field" autocomplete="new-password" placeholder="Confirm new password" aria-label="Confirm new password">
+        <p id="pPassErr" class="err hidden"></p>
+        <button class="btn btn-primary" type="submit">Update password</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Summary -->
+  <section data-view="dash" class="mb-6 grid gap-4 sm:grid-cols-3" aria-label="Summary">
+    <div class="rounded-2xl bg-pine p-6 text-white shadow-sm sm:col-span-1">
+      <p class="text-sm text-white/70">Total balance</p>
+      <p id="balance" class="tabnum mt-2 font-display text-4xl font-bold">₹0.00</p>
+    </div>
+    <div class="card">
+      <p class="text-sm text-stone-600">Total income</p>
+      <p id="income" class="tabnum mt-2 font-display text-3xl font-bold text-income">₹0.00</p>
+    </div>
+    <div class="card">
+      <p class="text-sm text-stone-600">Total expenses</p>
+      <p id="expenses" class="tabnum mt-2 font-display text-3xl font-bold text-expense">₹0.00</p>
+    </div>
+  </section>
+
+  <div data-view="dash" class="grid gap-6 lg:grid-cols-12">
+    <!-- Left: form + chart -->
+    <div class="space-y-6 lg:col-span-5">
+      <section class="card" aria-labelledby="formTitle">
+        <h2 id="formTitle" class="mb-4 font-display text-lg font-semibold">Add a transaction</h2>
+        <form id="txForm" novalidate class="space-y-4">
+          <div class="grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1" role="radiogroup" aria-label="Type">
+            <label class="cursor-pointer">
+              <input type="radio" name="type" value="expense" class="peer sr-only" checked>
+              <span class="block rounded-md py-2 text-center text-sm font-semibold text-stone-600 transition peer-checked:bg-white peer-checked:text-expense peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-pine/60">Expense</span>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="type" value="income" class="peer sr-only">
+              <span class="block rounded-md py-2 text-center text-sm font-semibold text-stone-600 transition peer-checked:bg-white peer-checked:text-income peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-pine/60">Income</span>
+            </label>
+          </div>
+          <div>
+            <label for="desc" class="mb-1 block text-sm font-medium">Description</label>
+            <input id="desc" name="desc" class="field" maxlength="80" placeholder="e.g. Groceries" autocomplete="off">
+            <p class="err hidden" data-err="desc"></p>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="amount" class="mb-1 block text-sm font-medium">Amount</label>
+              <input id="amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" class="field" placeholder="0.00">
+              <p class="err hidden" data-err="amount"></p>
+            </div>
+            <div>
+              <label for="date" class="mb-1 block text-sm font-medium">Date</label>
+              <input id="date" name="date" type="date" class="field">
+              <p class="err hidden" data-err="date"></p>
+            </div>
+          </div>
+          <div>
+            <label for="category" class="mb-1 block text-sm font-medium">Category</label>
+            <select id="category" name="category" class="field"></select>
+          </div>
+          <button class="btn btn-primary w-full" type="submit">Add transaction</button>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="chartTitle">
+        <h2 id="chartTitle" class="mb-4 font-display text-lg font-semibold">Expenses by category</h2>
+        <div class="relative mx-auto h-64 max-w-xs">
+          <canvas id="chart" role="img" aria-label="Donut chart of expenses by category"></canvas>
+          <p id="chartEmpty" class="absolute inset-0 hidden items-center justify-center px-6 text-center text-sm text-stone-500">Add an expense to see where your money goes.</p>
+        </div>
+        <ul id="legend" class="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 text-sm"></ul>
+      </section>
+    </div>
+
+    <!-- Right: history -->
+    <section class="card lg:col-span-7" aria-labelledby="histTitle">
+      <h2 id="histTitle" class="mb-4 font-display text-lg font-semibold">Transaction history</h2>
+      <div class="mb-4 grid gap-2 sm:grid-cols-2">
+        <input id="q" type="search" class="field sm:col-span-2" placeholder="Search descriptions…" aria-label="Search descriptions">
+        <select id="fCat" class="field" aria-label="Filter by category"></select>
+        <select id="fType" class="field" aria-label="Filter by type">
+          <option value="all">All types</option><option value="income">Income</option><option value="expense">Expense</option>
+        </select>
+        <select id="fSort" class="field sm:col-span-2" aria-label="Sort">
+          <option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="highest">Highest amount</option>
+        </select>
+      </div>
+      <ul id="list" class="divide-y divide-stone-100"></ul>
+      <p id="empty" class="hidden py-10 text-center text-sm text-stone-500"></p>
+    </section>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast" role="status" aria-live="polite" class="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 opacity-0 transition-opacity duration-200">
+  <div class="pointer-events-auto flex items-center gap-4 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-lg">
+    <span id="toastMsg"></span>
+    <button id="toastAction" type="button" class="hidden font-semibold text-emerald-300 hover:text-white">Undo</button>
+  </div>
+</div>`;
+
+  /* ---------- Application ---------- */
+'use strict';
+
+/* ---------- Config ---------- */
+const SUPABASE_URL = 'https://uivvrgjryyokblyluayf.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVpdnZyZ2pyeXlva2JseWx1YXlmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDk5MjQsImV4cCI6MjExMTU4NTkyNH0.H8O9lkJne-iGJ5PS_diS3hUzabA4RRvpEaYfQITf4pw'; // public anon key: safe in the browser
+const CURRENCY = { locale: 'en-IN', code: 'INR' };
+const CATEGORIES = {
+  'Food': '#d9822b', 'Rent/Utilities': '#4a6fa5', 'Salary': '#1f7a4d', 'Entertainment': '#8e5ea2',
+  'Transport': '#2a9d8f', 'Healthcare': '#c2412d', 'Other': '#7b8a84'
+};
+const fmt = new Intl.NumberFormat(CURRENCY.locale, { style: 'currency', currency: CURRENCY.code });
+
+/* ---------- Helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const todayStr = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return d.toLocaleDateString('en-CA'); };
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const fmtDate = s => new Date(s + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const catOptions = (sel, all) => (all ? '<option value="all">All categories</option>' : '') +
+  Object.keys(CATEGORIES).map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+
+/* ---------- Supabase data layer ---------- */
+const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+const Data = {
+  fail(error) { console.error(error); Toast.show(error.message || 'Something went wrong. Please try again.'); },
+  norm: r => ({ ...r, amount: Number(r.amount) }),
+  async fetch() {
+    const { data, error } = await sb.from('transactions').select('*').order('date', { ascending: false });
+    if (error) { this.fail(error); return null; }
+    return data.map(this.norm);
+  },
+  async insert(t) {
+    const { data, error } = await sb.from('transactions').insert(t).select().single();
+    if (error) { this.fail(error); return null; }
+    return this.norm(data);
+  },
+  async update(id, patch) {
+    const { data, error } = await sb.from('transactions').update(patch).eq('id', id).select().single();
+    if (error) { this.fail(error); return null; }
+    return this.norm(data);
+  },
+  async remove(id) {
+    const { error } = await sb.from('transactions').delete().eq('id', id);
+    if (error) { this.fail(error); return false; }
+    return true;
+  },
+  async clear() {
+    const { error } = await sb.from('transactions').delete().not('id', 'is', null); // row-level security limits this to your rows
+    if (error) { this.fail(error); return false; }
+    return true;
+  }
+};
+
+/* ---------- State ---------- */
+const State = {
+  transactions: [],
+  filters: { q: '', cat: 'all', type: 'all', sort: 'newest' },
+  editingId: null,
+  async add(t) { const row = await Data.insert(t); if (row) { this.transactions.push(row); App.render(); } return !!row; },
+  async update(id, patch) { const row = await Data.update(id, patch); if (row) { this.transactions = this.transactions.map(t => t.id === id ? row : t); App.render(); } },
+  async remove(id) {
+    const index = this.transactions.findIndex(t => t.id === id);
+    if (index < 0 || !(await Data.remove(id))) return null;
+    const [removed] = this.transactions.splice(index, 1);
+    App.render();
+    return { removed, index };
+  },
+  async restore({ removed, index }) { const row = await Data.insert(removed); if (row) { this.transactions.splice(index, 0, row); App.render(); } },
+  async clear() { if (await Data.clear()) { this.transactions = []; App.render(); } },
+  totals() {
+    let income = 0, expenses = 0;
+    for (const t of this.transactions) t.type === 'income' ? income += t.amount : expenses += t.amount;
+    return { income, expenses, balance: income - expenses };
+  },
+  visible() {
+    const { q, cat, type, sort } = this.filters;
+    const needle = q.trim().toLowerCase();
+    const list = this.transactions.filter(t =>
+      (!needle || t.description.toLowerCase().includes(needle)) &&
+      (cat === 'all' || t.category === cat) && (type === 'all' || t.type === type));
+    const byDate = (a, b) => a.date.localeCompare(b.date);
+    if (sort === 'highest') list.sort((a, b) => b.amount - a.amount);
+    else if (sort === 'oldest') list.sort(byDate);
+    else list.sort((a, b) => byDate(b, a));
+    return list;
+  }
+};
+
+/* ---------- Validation ---------- */
+function validate({ description, amount, date }) {
+  const errors = {};
+  if (!description.trim()) errors.desc = 'Enter a description.';
+  const n = Number(amount);
+  if (amount === '' || !Number.isFinite(n) || n <= 0) errors.amount = 'Enter an amount greater than 0.';
+  if (!date) errors.date = 'Pick a date.';
+  return errors;
+}
+
+/* ---------- Toast ---------- */
+const Toast = {
+  timer: null,
+  show(msg, onAction) {
+    clearTimeout(this.timer);
+    $('#toastMsg').textContent = msg;
+    const btn = $('#toastAction');
+    btn.classList.toggle('hidden', !onAction);
+    btn.onclick = onAction ? () => { onAction(); this.hide(); } : null;
+    $('#toast').classList.remove('opacity-0');
+    this.timer = setTimeout(() => this.hide(), 6000);
+  },
+  hide() { $('#toast').classList.add('opacity-0'); }
+};
+
+/* ---------- Chart ---------- */
+const ChartView = {
+  chart: null,
+  update() {
+    const sums = {};
+    State.transactions.filter(t => t.type === 'expense').forEach(t => sums[t.category] = (sums[t.category] || 0) + t.amount);
+    const labels = Object.keys(sums);
+    const data = labels.map(l => sums[l]);
+    const empty = labels.length === 0;
+    $('#chartEmpty').classList.toggle('hidden', !empty);
+    $('#chartEmpty').classList.toggle('flex', empty);
+    $('#chart').classList.toggle('invisible', empty);
+    $('#legend').innerHTML = labels.map(l =>
+      `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full" style="background:${CATEGORIES[l]}"></span><span class="truncate">${esc(l)}</span><span class="tabnum ml-auto text-stone-500">${fmt.format(sums[l])}</span></li>`).join('');
+    if (typeof Chart === 'undefined') return;
+    const colors = labels.map(l => CATEGORIES[l]);
+    if (!this.chart) {
+      this.chart = new Chart($('#chart'), {
+        type: 'doughnut',
+        data: { labels, datasets: [{ data, backgroundColor: colors, borderWidth: 2, borderColor: '#fff' }] },
+        options: {
+          maintainAspectRatio: false, cutout: '66%',
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${c.label}: ${fmt.format(c.parsed)}` } } }
+        }
+      });
+    } else {
+      const ds = this.chart.data.datasets[0];
+      this.chart.data.labels = labels; ds.data = data; ds.backgroundColor = colors;
+      this.chart.update();
+    }
+  }
+};
+
+/* ---------- Rendering ---------- */
+const View = {
+  summary() {
+    const { income, expenses, balance } = State.totals();
+    $('#balance').textContent = fmt.format(balance);
+    $('#income').textContent = fmt.format(income);
+    $('#expenses').textContent = fmt.format(expenses);
+  },
+  row(t) {
+    if (t.id === State.editingId) return this.editRow(t);
+    const inc = t.type === 'income', color = CATEGORIES[t.category] || CATEGORIES.Other;
+    return `<li class="flex items-center gap-3 py-3 transition hover:bg-stone-50 sm:px-2" data-id="${t.id}">
+      <div class="min-w-0 flex-1">
+        <p class="truncate font-medium">${esc(t.description)}</p>
+        <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-500">
+          <span class="rounded-full px-2 py-0.5 font-medium" style="background:${color}1f;color:${color}">${esc(t.category)}</span>
+          <span>${fmtDate(t.date)}</span>
+        </div>
+      </div>
+      <p class="tabnum whitespace-nowrap font-semibold ${inc ? 'text-income' : 'text-expense'}">${inc ? '+' : '−'}${fmt.format(t.amount)}</p>
+      <div class="flex gap-1">
+        <button class="btn btn-ghost !px-2.5 !py-1.5 text-xs" data-action="edit" data-id="${t.id}" aria-label="Edit ${esc(t.description)}">Edit</button>
+        <button class="btn btn-ghost !px-2.5 !py-1.5 text-xs text-expense" data-action="delete" data-id="${t.id}" aria-label="Delete ${esc(t.description)}">Delete</button>
+      </div>
+    </li>`;
+  },
+  editRow(t) {
+    return `<li class="space-y-2 bg-stone-50 py-3 sm:px-2" data-id="${t.id}">
+      <div class="grid gap-2 sm:grid-cols-2">
+        <input class="field sm:col-span-2" data-f="description" value="${esc(t.description)}" maxlength="80" aria-label="Description">
+        <input class="field" data-f="amount" type="number" step="0.01" min="0" value="${t.amount}" aria-label="Amount">
+        <input class="field" data-f="date" type="date" value="${t.date}" aria-label="Date">
+        <select class="field" data-f="type" aria-label="Type">
+          <option value="expense" ${t.type === 'expense' ? 'selected' : ''}>Expense</option>
+          <option value="income" ${t.type === 'income' ? 'selected' : ''}>Income</option>
+        </select>
+        <select class="field" data-f="category" aria-label="Category">${catOptions(t.category)}</select>
+      </div>
+      <p class="err hidden" data-edit-err></p>
+      <div class="flex justify-end gap-2">
+        <button class="btn btn-ghost" data-action="cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" data-action="save" data-id="${t.id}" type="button">Save changes</button>
+      </div>
+    </li>`;
+  },
+  list() {
+    const items = State.visible();
+    $('#list').innerHTML = items.map(t => this.row(t)).join('');
+    const empty = $('#empty');
+    empty.classList.toggle('hidden', items.length > 0);
+    empty.textContent = State.transactions.length === 0
+      ? 'No transactions yet. Add your first one using the form.'
+      : 'No transactions match your filters.';
+  }
+};
+
+/* ---------- CSV ---------- */
+function exportCSV() {
+  if (!State.transactions.length) return Toast.show('There is nothing to export yet.');
+  const cell = v => {
+    let s = String(v);
+    if (/^[=+\-@]/.test(s)) s = "'" + s; // neutralise spreadsheet formulas
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const rows = [['Date', 'Description', 'Type', 'Category', 'Amount']].concat(
+    [...State.transactions].sort((a, b) => b.date.localeCompare(a.date))
+      .map(t => [t.date, t.description, t.type, t.category, t.amount.toFixed(2)]));
+  const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `expenses-${todayStr()}.csv` });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ---------- Profile ---------- */
+const Profile = {
+  view: 'dash',
+  show(view) {
+    this.view = view;
+    document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('hidden', el.dataset.view !== view));
+    $('#profileBtn').textContent = view === 'profile' ? 'Back to dashboard' : 'Profile';
+    window.scrollTo(0, 0);
+  },
+  initials: name => (name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('') || '?').toUpperCase(),
+  stats() {
+    const ym = todayStr().slice(0, 7), { income, expenses } = State.totals();
+    const sums = {}; let biggest = 0, month = 0, count = 0;
+    for (const t of State.transactions) {
+      if (t.type !== 'expense') continue;
+      count++; sums[t.category] = (sums[t.category] || 0) + t.amount;
+      biggest = Math.max(biggest, t.amount);
+      if (t.date.startsWith(ym)) month += t.amount;
+    }
+    const top = Object.entries(sums).sort((a, b) => b[1] - a[1])[0];
+    return [
+      ['Transactions', String(State.transactions.length)],
+      ['Savings rate', income > 0 ? Math.round((income - expenses) / income * 100) + '%' : '–'],
+      ['Spent this month', fmt.format(month)],
+      ['Top spending category', top ? top[0] : '–'],
+      ['Largest expense', count ? fmt.format(biggest) : '–'],
+      ['Average expense', count ? fmt.format(expenses / count) : '–']
+    ];
+  },
+  render() {
+    const u = Auth.user;
+    if (!u) return;
+    const name = (u.user_metadata && u.user_metadata.full_name) || '';
+    $('#pAvatar').textContent = this.initials(name || u.email);
+    $('#pName').textContent = name || 'Your profile';
+    $('#pEmail').textContent = u.email;
+    $('#pSince').textContent = 'Member since ' + new Date(u.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    $('#userEmail').textContent = name || u.email;
+    if (document.activeElement !== $('#pNameInput')) $('#pNameInput').value = name;
+    $('#pStats').innerHTML = this.stats().map(([k, v]) =>
+      `<div class="rounded-xl bg-white p-4 ring-1 ring-stone-200"><p class="text-xs text-stone-500">${esc(k)}</p><p class="tabnum mt-1 truncate font-display text-xl font-bold">${esc(v)}</p></div>`).join('');
+  },
+  bind() {
+    $('#profileBtn').addEventListener('click', () => this.show(this.view === 'profile' ? 'dash' : 'profile'));
+    $('#pNameForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const { error } = await sb.auth.updateUser({ data: { full_name: $('#pNameInput').value.trim() } });
+      Toast.show(error ? error.message : 'Name saved.');
+    });
+    $('#pPassForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const p1 = $('#pPass1').value, p2 = $('#pPass2').value, err = $('#pPassErr');
+      const problem = p1.length < 6 ? 'Use at least 6 characters.' : p1 !== p2 ? 'The two passwords do not match.' : '';
+      err.textContent = problem; err.classList.toggle('hidden', !problem);
+      if (problem) return;
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) { err.textContent = error.message; err.classList.remove('hidden'); return; }
+      $('#pPassForm').reset();
+      Toast.show('Password updated.');
+    });
+  }
+};
+
+/* ---------- Auth (Supabase) ---------- */
+const Auth = {
+  mode: 'signin', userId: null, user: null,
+  show(session) {
+    const on = !!session;
+    $('#appRoot').classList.toggle('hidden', !on);
+    $('#auth').classList.toggle('hidden', on);
+    $('#auth').classList.toggle('flex', !on);
+    $('#userEmail').textContent = session ? session.user.email : '';
+    $('#userEmail').classList.toggle('hidden', !on);
+  },
+  msg(text, ok) { $('#authMsg').textContent = text || ''; $('#authMsg').className = 'mt-3 text-sm ' + (ok ? 'text-income' : 'text-expense') + (text ? '' : ' hidden'); },
+  setMode(mode) {
+    this.mode = mode;
+    const up = mode === 'signup';
+    $('#authTitle').textContent = up ? 'Create an account to start tracking.' : 'Sign in to see your transactions.';
+    $('#authSubmit').textContent = up ? 'Create account' : 'Sign in';
+    $('#authSwitch').textContent = up ? 'Already have an account? Sign in' : 'New here? Create an account';
+    $('#authPassword').autocomplete = up ? 'new-password' : 'current-password';
+  },
+  async load(session) {
+    this.user = session.user;
+    if (this.userId === session.user.id) { Profile.render(); return; } // token refresh, tab refocus or profile update
+    this.userId = session.user.id;
+    this.show(session);
+    Profile.show('dash');
+    State.transactions = []; State.editingId = null; App.render();
+    const rows = await Data.fetch();
+    if (rows) { State.transactions = rows; App.render(); }
+  },
+  bind() {
+    $('#authSwitch').addEventListener('click', () => { this.msg(''); this.setMode(this.mode === 'signin' ? 'signup' : 'signin'); });
+    $('#signOutBtn').addEventListener('click', () => sb && sb.auth.signOut());
+    $('#authForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!sb) return this.msg('Sign-in is unavailable. Check your connection and refresh.');
+      const email = $('#authEmail').value.trim(), password = $('#authPassword').value;
+      if (!email || password.length < 6) return this.msg('Enter your email and a password of at least 6 characters.');
+      const btn = $('#authSubmit');
+      btn.disabled = true; this.msg('');
+      const { data, error } = this.mode === 'signup'
+        ? await sb.auth.signUp({ email, password })
+        : await sb.auth.signInWithPassword({ email, password });
+      btn.disabled = false;
+      if (error) return this.msg(error.message);
+      if (this.mode === 'signup' && !data.session) { this.setMode('signin'); this.msg('Account created. Check your email to confirm it, then sign in.', true); }
+    });
+  },
+  async start() {
+    this.bind();
+    if (!sb) { this.show(null); return this.msg('Could not load the sign-in library. Check your connection and refresh.'); }
+    sb.auth.onAuthStateChange((event, session) => {
+      if (session) setTimeout(() => this.load(session), 0);
+      else { this.userId = null; this.user = null; State.transactions = []; State.editingId = null; App.render(); Profile.show('dash'); this.show(null); }
+    });
+    const { data } = await sb.auth.getSession();
+    if (!data.session) this.show(null);
+  }
+};
+
+/* ---------- App / events ---------- */
+const App = {
+  render() { View.summary(); View.list(); ChartView.update(); Profile.render(); },
+
+  init() {
+    $('#category').innerHTML = catOptions('Food');
+    $('#fCat').innerHTML = catOptions(null, true);
+    $('#date').value = todayStr();
+    this.bindForm(); this.bindFilters(); this.bindList();
+    $('#exportBtn').addEventListener('click', exportCSV);
+    $('#clearBtn').addEventListener('click', async () => {
+      if (!State.transactions.length) return Toast.show('There is no data to clear.');
+      if (confirm('Delete all transactions? This cannot be undone.')) { State.editingId = null; await State.clear(); Toast.show('All data cleared.'); }
+    });
+    this.render();
+    Profile.bind();
+    Auth.start();
+  },
+
+  bindForm() {
+    const form = $('#txForm');
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const input = { description: f.get('desc'), amount: f.get('amount'), date: f.get('date') };
+      const errors = validate(input);
+      form.querySelectorAll('[data-err]').forEach(p => {
+        const msg = errors[p.dataset.err];
+        p.textContent = msg || ''; p.classList.toggle('hidden', !msg);
+      });
+      const first = Object.keys(errors)[0];
+      if (first) return form.elements[first].focus();
+      if (!(await State.add({
+        description: input.description.trim(), amount: Math.round(Number(input.amount) * 100) / 100,
+        type: f.get('type'), category: f.get('category'), date: input.date
+      }))) return;
+      form.elements.desc.value = ''; form.elements.amount.value = '';
+      form.elements.desc.focus();
+      Toast.show('Transaction added.');
+    });
+  },
+
+  bindFilters() {
+    const map = { '#q': 'q', '#fCat': 'cat', '#fType': 'type', '#fSort': 'sort' };
+    Object.entries(map).forEach(([sel, key]) => $(sel).addEventListener(key === 'q' ? 'input' : 'change', e => {
+      State.filters[key] = e.target.value; View.list();
+    }));
+  },
+
+  bindList() {
+    $('#list').addEventListener('click', async e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const { action, id } = btn.dataset;
+      if (action === 'edit') { State.editingId = id; View.list(); $(`[data-id="${id}"] [data-f="description"]`)?.focus(); }
+      else if (action === 'cancel') { State.editingId = null; View.list(); }
+      else if (action === 'save') {
+        const row = btn.closest('li');
+        const v = k => row.querySelector(`[data-f="${k}"]`).value;
+        const errors = validate({ description: v('description'), amount: v('amount'), date: v('date') });
+        const errEl = row.querySelector('[data-edit-err]');
+        if (Object.keys(errors).length) {
+          errEl.textContent = Object.values(errors)[0]; errEl.classList.remove('hidden'); return;
+        }
+        State.editingId = null;
+        State.update(id, {
+          description: v('description').trim(), amount: Math.round(Number(v('amount')) * 100) / 100,
+          date: v('date'), type: v('type'), category: v('category')
+        });
+        Toast.show('Changes saved.');
+      }
+      else if (action === 'delete') {
+        const result = await State.remove(id);
+        if (result) Toast.show('Transaction deleted.', () => State.restore(result));
+      }
+    });
+    $('#list').addEventListener('keydown', e => { if (e.key === 'Escape' && State.editingId) { State.editingId = null; View.list(); } });
+  }
+};
+
+App.init();
+})();
+
+</script>
+</body>
+</html>
